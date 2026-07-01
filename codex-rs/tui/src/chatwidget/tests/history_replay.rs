@@ -1048,6 +1048,57 @@ async fn live_reasoning_summary_is_not_rendered_twice_when_item_completes() {
 }
 
 #[tokio::test]
+async fn concurrent_reasoning_summary_delivery_preserves_tui_output() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.show_welcome_banner = false;
+
+    handle_turn_started(&mut chat, "turn-1");
+    while rx.try_recv().is_ok() {}
+
+    handle_agent_reasoning_delta(&mut chat, "**Step one**\nFirst summary");
+    handle_agent_message_delta(&mut chat, "Final answer");
+    complete_assistant_message(
+        &mut chat,
+        "msg-1",
+        "Final answer",
+        Some(MessagePhase::FinalAnswer),
+    );
+    chat.handle_server_notification(
+        ServerNotification::ReasoningSummaryPartAdded(
+            codex_app_server_protocol::ReasoningSummaryPartAddedNotification {
+                thread_id: chat.thread_id.map(|id| id.to_string()).unwrap_or_default(),
+                turn_id: "turn-1".to_string(),
+                item_id: "reasoning-1".to_string(),
+                summary_index: 1,
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+    handle_agent_reasoning_delta(&mut chat, "**Step two**\nSecond summary");
+    handle_agent_reasoning_final(&mut chat);
+
+    let mut consolidated_answer = None;
+    let mut inserted_history = String::new();
+    while let Ok(event) = rx.try_recv() {
+        match event {
+            AppEvent::ConsolidateAgentMessage { source, .. } => {
+                consolidated_answer = Some(source);
+            }
+            AppEvent::InsertHistoryCell(cell) => {
+                inserted_history.push_str(&lines_to_single_string(
+                    &cell.transcript_lines(/*width*/ 80),
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    assert_eq!(consolidated_answer.as_deref(), Some("Final answer"));
+    assert_eq!(inserted_history.matches("First summary").count(), 1);
+    assert_eq!(inserted_history.matches("Second summary").count(), 1);
+}
+
+#[tokio::test]
 async fn thread_snapshot_replayed_turn_started_marks_task_running() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
