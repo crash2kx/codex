@@ -2,6 +2,7 @@ use super::*;
 use crate::ServerNotification;
 use codex_protocol::approvals::ElicitationRequest as CoreElicitationRequest;
 use codex_protocol::config_types::MultiAgentMode;
+use codex_protocol::config_types::ReasoningSummaryDelivery;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::CollabAgentTool as CoreCollabAgentTool;
@@ -3935,6 +3936,48 @@ fn thread_start_params_preserve_explicit_null_service_tier() {
     let serialized_without_override =
         serde_json::to_value(ThreadStartParams::default()).expect("params should serialize");
     assert_eq!(serialized_without_override.get("serviceTier"), None);
+}
+
+#[test]
+fn thread_lifecycle_params_preserve_reasoning_summary_delivery() {
+    let start: ThreadStartParams = serde_json::from_value(json!({
+        "reasoningSummaryDelivery": "concurrent_cutoff"
+    }))
+    .expect("start params should deserialize");
+    let resume: ThreadResumeParams = serde_json::from_value(json!({
+        "threadId": "thread_123",
+        "reasoningSummaryDelivery": null
+    }))
+    .expect("resume params should deserialize");
+    let fork: ThreadForkParams = serde_json::from_value(json!({
+        "threadId": "thread_123",
+        "reasoningSummaryDelivery": "sequential"
+    }))
+    .expect("fork params should deserialize");
+
+    assert_eq!(
+        start.reasoning_summary_delivery,
+        Some(Some(ReasoningSummaryDelivery::ConcurrentCutoff))
+    );
+    assert_eq!(resume.reasoning_summary_delivery, Some(None));
+    assert_eq!(
+        fork.reasoning_summary_delivery,
+        Some(Some(ReasoningSummaryDelivery::Sequential))
+    );
+    assert_eq!(
+        serde_json::to_value(start).expect("start params should serialize")["reasoningSummaryDelivery"],
+        "concurrent_cutoff"
+    );
+    assert_eq!(
+        serde_json::to_value(resume).expect("resume params should serialize")["reasoningSummaryDelivery"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        serde_json::to_value(ThreadForkParams::default())
+            .expect("fork params should serialize")
+            .get("reasoningSummaryDelivery"),
+        None
+    );
 }
 
 #[test]

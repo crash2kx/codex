@@ -129,11 +129,7 @@ fn collect_resume_override_mismatches(
         ));
     }
 
-    if request
-        .config
-        .as_ref()
-        .is_some_and(|config| config.keys().any(|key| key != "reasoning_summary_delivery"))
-    {
+    if request.config.is_some() {
         mismatch_details
             .push("config overrides were provided and ignored while running".to_string());
     }
@@ -165,6 +161,19 @@ fn merge_persisted_resume_metadata(
         request_overrides.get_or_insert_with(HashMap::new).insert(
             "model_reasoning_effort".to_string(),
             serde_json::Value::String(reasoning_effort.to_string()),
+        );
+    }
+}
+
+fn apply_reasoning_summary_delivery_override(
+    request_overrides: &mut Option<HashMap<String, serde_json::Value>>,
+    reasoning_summary_delivery: Option<Option<ReasoningSummaryDelivery>>,
+) {
+    if let Some(reasoning_summary_delivery) = reasoning_summary_delivery {
+        request_overrides.get_or_insert_default().insert(
+            "reasoning_summary_delivery".to_string(),
+            serde_json::to_value(reasoning_summary_delivery)
+                .expect("reasoning summary delivery should serialize"),
         );
     }
 }
@@ -915,13 +924,14 @@ impl ThreadRequestProcessor {
             model_provider,
             allow_provider_model_fallback,
             service_tier,
+            reasoning_summary_delivery,
             cwd,
             runtime_workspace_roots,
             approval_policy,
             approvals_reviewer,
             sandbox,
             permissions,
-            config,
+            config: mut request_overrides,
             service_name,
             base_instructions,
             developer_instructions,
@@ -944,6 +954,10 @@ impl ThreadRequestProcessor {
         }
         let environment_selections =
             resolve_turn_environment_selections(self.thread_manager.as_ref(), environments)?;
+        apply_reasoning_summary_delivery_override(
+            &mut request_overrides,
+            reasoning_summary_delivery,
+        );
         let runtime_workspace_roots = runtime_workspace_roots.map(resolve_runtime_workspace_roots);
         let mut typesafe_overrides = self.build_thread_config_overrides(
             model,
@@ -983,7 +997,7 @@ impl ThreadRequestProcessor {
                 app_server_client_name,
                 app_server_client_version,
                 supports_openai_form_elicitation,
-                config,
+                request_overrides,
                 typesafe_overrides,
                 dynamic_tools,
                 selected_capability_roots.unwrap_or_default(),
@@ -2686,6 +2700,7 @@ impl ThreadRequestProcessor {
             model,
             model_provider,
             service_tier,
+            reasoning_summary_delivery,
             cwd,
             runtime_workspace_roots,
             approval_policy,
@@ -2724,6 +2739,10 @@ impl ThreadRequestProcessor {
 
         let history_cwd = thread_history.session_cwd();
         let runtime_workspace_roots = runtime_workspace_roots.map(resolve_runtime_workspace_roots);
+        apply_reasoning_summary_delivery_override(
+            &mut request_overrides,
+            reasoning_summary_delivery,
+        );
         let mut typesafe_overrides = self.build_thread_config_overrides(
             model,
             model_provider,
@@ -3006,20 +3025,7 @@ impl ThreadRequestProcessor {
         };
 
         if let Some((existing_thread_id, existing_thread, mut source_thread)) = running_thread {
-            if let Some(reasoning_summary_delivery) = params
-                .config
-                .as_ref()
-                .and_then(|config| config.get("reasoning_summary_delivery"))
-            {
-                let reasoning_summary_delivery =
-                    serde_json::from_value::<Option<ReasoningSummaryDelivery>>(
-                        reasoning_summary_delivery.clone(),
-                    )
-                    .map_err(|error| {
-                        invalid_request(format!(
-                            "invalid reasoning_summary_delivery override: {error}"
-                        ))
-                    })?;
+            if let Some(reasoning_summary_delivery) = params.reasoning_summary_delivery {
                 existing_thread
                     .set_reasoning_summary_delivery(reasoning_summary_delivery)
                     .await
@@ -3420,6 +3426,7 @@ impl ThreadRequestProcessor {
             model,
             model_provider,
             service_tier,
+            reasoning_summary_delivery,
             cwd,
             runtime_workspace_roots,
             approval_policy,
@@ -3483,11 +3490,15 @@ impl ThreadRequestProcessor {
                 WindowsSandboxLevel::Disabled => {}
             }
         }
-        let request_overrides = if cli_overrides.is_empty() {
+        let mut request_overrides = if cli_overrides.is_empty() {
             None
         } else {
             Some(cli_overrides)
         };
+        apply_reasoning_summary_delivery_override(
+            &mut request_overrides,
+            reasoning_summary_delivery,
+        );
         let runtime_workspace_roots = runtime_workspace_roots.map(resolve_runtime_workspace_roots);
         let mut typesafe_overrides = self.build_thread_config_overrides(
             model,
