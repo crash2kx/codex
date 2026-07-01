@@ -172,8 +172,9 @@ fn apply_reasoning_summary_delivery_override(
     if let Some(reasoning_summary_delivery) = reasoning_summary_delivery {
         request_overrides.get_or_insert_default().insert(
             "reasoning_summary_delivery".to_string(),
-            serde_json::to_value(reasoning_summary_delivery)
-                .expect("reasoning summary delivery should serialize"),
+            reasoning_summary_delivery.map_or(serde_json::Value::Null, |delivery| {
+                serde_json::Value::String(delivery.to_string())
+            }),
         );
     }
 }
